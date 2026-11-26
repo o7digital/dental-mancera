@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, type FormEvent } from "react";
+import { useState, useEffect, useRef, type FormEvent } from "react";
 import { agenda, message } from "../ui/shared";
 import {
   formatDay,
@@ -18,12 +18,17 @@ export default function Manager() {
   const [pick, setPick] = useState<Record<string, string>>({}),
     [cancel, setCancel] = useState(""),
     [filter, setFilter] = useState("pending");
+  const refreshVersion = useRef(0);
   async function refresh() {
-    setData(await agenda(undefined, true));
+    const version = ++refreshVersion.current;
+    const latest = await agenda(undefined, true);
+    if (version !== refreshVersion.current) return;
+    setData(latest);
     setReady(true);
   }
   useEffect(() => {
     refresh().catch((e) => setErr(message(e)));
+    return () => { refreshVersion.current++; };
   }, []);
   async function mutate(body: Record<string, unknown>, success: string) {
     setBusy(true);
@@ -96,7 +101,7 @@ export default function Manager() {
               ))}
             </select>
           </label>
-          <button className="btn primary" disabled={busy}>
+          <button className="btn primary" disabled={busy || !ready}>
             Publicar horario
           </button>
         </form>

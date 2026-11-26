@@ -1,4 +1,5 @@
-import { env } from "cloudflare:workers";
+import { query } from "@/db";
+import { isClinicStaff } from "@/lib/clinic-auth";
 import {
   services,
   periods,
@@ -10,10 +11,6 @@ import {
 } from "@/lib/dental";
 export const dynamic = "force-dynamic";
 const publicFields = "ref,service,day,period,slot,status";
-const db = () => {
-  if (!env.DB) throw Error("database");
-  return env.DB;
-};
 const reply = (value: unknown, status = 200) =>
   Response.json(value, {
     status,
@@ -24,38 +21,27 @@ const reply = (value: unknown, status = 200) =>
   });
 const fail = (error: string, status = 400) => reply({ error }, status);
 function staff(req: Request) {
-  const admin = (env as Cloudflare.Env & { CLINIC_ADMIN_EMAIL?: string })
-    .CLINIC_ADMIN_EMAIL;
-  return (
-    !!admin &&
-    !!req.headers.get("oai-authenticated-user-id") &&
-    req.headers.get("oai-authenticated-user-email")?.toLowerCase() ===
-      admin.toLowerCase()
-  );
+  return isClinicStaff(req.headers);
 }
 async function listSlots() {
-  const result = await db()
-    .prepare(
-      "SELECT slot FROM slots WHERE slot >= ? AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.slot=slots.slot AND a.status='confirmed') ORDER BY slot",
-    )
-    .bind(today())
-    .all<{ slot: string }>();
-  return result.results.map((row) => row.slot).filter(validSlot);
+  const result = await query<{ slot: string }>(
+    "SELECT slot FROM slots WHERE slot >= $1 AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.slot=slots.slot AND a.status='confirmed') ORDER BY slot",
+    [today()],
+  );
+  return result.map((row) => row.slot).filter(validSlot);
 }
 export async function GET(req: Request) {
   try {
     if (new URL(req.url).searchParams.has("staff")) {
       if (!staff(req)) return fail("Acceso exclusivo del consultorio.", 403);
       const slots = await listSlots();
-      const result = await db()
-        .prepare(
+      const result = await query<Appointment>(
           "SELECT " +
             publicFields +
-            ",name,phone FROM appointments WHERE day >= ? OR status='pending' ORDER BY day,created",
-        )
-        .bind(today())
-        .all<Appointment>();
-      return reply({ slots, appointments: result.results });
+            ",name,phone FROM appointments WHERE day >= $1 OR status='pending' ORDER BY day,created",
+          [today()],
+        );
+      return reply({ slots, appointments: result });
     }
     return reply({ slots: await listSlots() });
   } catch {
@@ -73,8 +59,12 @@ async function digest(value: string) {
 }
 export async function POST(req: Request) {
   const origin = req.headers.get("Origin");
-  if (origin && new URL(req.url).host !== new URL(origin).host)
+  try {
+    if (origin && new URL(req.url).origin !== new URL(origin).origin)
+      return fail("Origen no permitido.", 403);
+  } catch {
     return fail("Origen no permitido.", 403);
+  }
   if (!req.headers.get("content-type")?.includes("application/json"))
     return fail("Formato no válido.", 415);
   const raw = await req.text();
@@ -93,54 +83,41 @@ export async function POST(req: Request) {
       if (action !== "decline" && !validSlot(slot))
         return fail("Elige un horario futuro, en hora o media hora.");
       if (action === "open")
-        await db()
-          .prepare("INSERT OR IGNORE INTO slots(slot) VALUES (?)")
-          .bind(slot)
-          .run();
+        await query("INSERT INTO slots(slot) VALUES ($1) ON CONFLICT DO NOTHING", [slot]);
       if (action === "close")
-        await db()
-          .prepare(
-            "DELETE FROM slots WHERE slot=? AND NOT EXISTS (SELECT 1 FROM appointments WHERE slot=? AND status='confirmed')",
-          )
-          .bind(slot, slot)
-          .run();
+        await query(
+          "DELETE FROM slots WHERE slot=$1 AND NOT EXISTS (SELECT 1 FROM appointments WHERE slot=$1 AND status='confirmed')",
+          [slot],
+        );
       if (action === "confirm") {
-        const update = await db()
-          .prepare(
-            "UPDATE appointments SET status='confirmed', day=?, slot=? WHERE ref=? AND status='pending' AND EXISTS (SELECT 1 FROM slots WHERE slot=?) AND NOT EXISTS (SELECT 1 FROM appointments WHERE slot=? AND status='confirmed')",
-          )
-          .bind(slot.slice(0, 10), slot, ref, slot, slot)
-          .run();
-        if (!update.meta.changes)
+        const update = await query(
+          "UPDATE appointments SET status='confirmed', day=$1, slot=$2 WHERE ref=$3 AND status='pending' AND EXISTS (SELECT 1 FROM slots WHERE slot=$2) AND NOT EXISTS (SELECT 1 FROM appointments WHERE slot=$2 AND status='confirmed') RETURNING ref",
+          [slot.slice(0, 10), slot, ref],
+        );
+        if (!update.length)
           return fail("La solicitud o el horario ya cambió.", 409);
       }
       if (action === "decline") {
-        const update = await db()
-          .prepare(
-            "UPDATE appointments SET status='cancelled' WHERE ref=? AND status IN ('pending','confirmed')",
-          )
-          .bind(ref)
-          .run();
-        if (!update.meta.changes) return fail("La cita ya cambió.", 409);
+        const update = await query(
+          "UPDATE appointments SET status='cancelled' WHERE ref=$1 AND status IN ('pending','confirmed') RETURNING ref",
+          [ref],
+        );
+        if (!update.length) return fail("La cita ya cambió.", 409);
       }
       return reply({ ok: true });
     }
     if (typeof data.key !== "string" || !/^[a-f0-9]{32}$/.test(data.key))
       return fail("El código de consulta no es válido.");
     const secret = await digest(data.key);
-    const find = () =>
-      db()
-        .prepare("SELECT " + publicFields + " FROM appointments WHERE secret=?")
-        .bind(secret)
-        .first<Appointment>();
+    const find = async () => (await query<Appointment>(
+      "SELECT " + publicFields + " FROM appointments WHERE secret=$1", [secret],
+    ))[0];
     if (action === "lookup" || action === "cancel") {
       if (action === "cancel")
-        await db()
-          .prepare(
-            "UPDATE appointments SET status='cancelled' WHERE secret=? AND status IN ('pending','confirmed')",
-          )
-          .bind(secret)
-          .run();
+        await query(
+          "UPDATE appointments SET status='cancelled' WHERE secret=$1 AND status IN ('pending','confirmed')",
+          [secret],
+        );
       const appointment = await find();
       return appointment
         ? reply({ appointment })
@@ -172,10 +149,10 @@ export async function POST(req: Request) {
     const refCode = "DM-" + crypto.randomUUID().slice(0, 8).toUpperCase();
     const status = exact ? "confirmed" : "pending";
     const statement =
-      "INSERT OR IGNORE INTO appointments (ref,secret,name,phone,service,day,period,slot,status,created) SELECT ?,?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM appointments WHERE phone=? AND day>=? AND status IN ('pending','confirmed'))<5" +
+      "INSERT INTO appointments (ref,secret,name,phone,service,day,period,slot,status,created) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10 WHERE (SELECT count(*) FROM appointments WHERE phone=$11 AND day>=$12 AND status IN ('pending','confirmed'))<5" +
       (exact
-        ? " AND EXISTS (SELECT 1 FROM slots WHERE slot=?) AND NOT EXISTS (SELECT 1 FROM appointments WHERE slot=? AND status='confirmed')"
-        : "");
+        ? " AND EXISTS (SELECT 1 FROM slots WHERE slot=$13) AND NOT EXISTS (SELECT 1 FROM appointments WHERE slot=$13 AND status='confirmed')"
+        : "") + " ON CONFLICT DO NOTHING";
     const args = [
       refCode,
       secret,
@@ -190,11 +167,8 @@ export async function POST(req: Request) {
       phone,
       today(),
     ];
-    if (exact) args.push(slot, slot);
-    await db()
-      .prepare(statement)
-      .bind(...args)
-      .run();
+    if (exact) args.push(slot);
+    await query(statement, args);
     const appointment = await find();
     if (!appointment)
       return fail(
@@ -202,7 +176,9 @@ export async function POST(req: Request) {
         409,
       );
     return reply({ appointment }, 201);
-  } catch {
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "23505")
+      return fail("La solicitud o el horario ya cambió.", 409);
     return fail(
       "No se pudo actualizar la agenda. Intenta de nuevo o escríbenos por WhatsApp.",
       503,

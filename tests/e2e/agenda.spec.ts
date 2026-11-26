@@ -3,6 +3,9 @@ import { randomBytes } from "node:crypto";
 
 const service = "Limpieza dental (profilaxis)";
 const key = () => randomBytes(16).toString("hex");
+const clinicHeaders = () => ({
+  Authorization: "Basic " + Buffer.from(`consultorio:${process.env.E2E_CLINIC_PASSWORD || "dental-mancera-local-test-password"}`).toString("base64"),
+});
 
 function futureDay(offset: number) {
   return new Intl.DateTimeFormat("en-CA", {
@@ -17,7 +20,6 @@ async function post(context: BrowserContext, data: Record<string, unknown>) {
 
 async function signIn(page: Page) {
   await page.goto("/consultorio");
-  await page.getByRole("link", { name: "Iniciar sesión", exact: true }).click();
   await expect(page.getByRole("button", { name: "Publicar horario", exact: true })).toBeVisible();
 }
 
@@ -63,7 +65,7 @@ async function noOverflow(page: Page) {
 test("catalogue, demande, confirmation du cabinet, suivi privé et annulation", async ({ page, browser, baseURL }, info) => {
   const slot = `${futureDay(info.project.name === "mobile" ? 3 : 1)}T10:00`;
   const name = `Paciente ficticio Codex ${info.project.name} ${randomBytes(3).toString("hex")}`;
-  const staff = await browser.newContext({ baseURL, viewport: page.viewportSize() });
+  const staff = await browser.newContext({ baseURL, viewport: page.viewportSize(), extraHTTPHeaders: clinicHeaders() });
   const freshPatient = await browser.newContext({ baseURL, viewport: page.viewportSize() });
   const admin = await staff.newPage();
   const errors: string[] = [];
@@ -144,7 +146,7 @@ test("catalogue, demande, confirmation du cabinet, suivi privé et annulation", 
 
 test("deux patients réservent simultanément : une seule confirmation", async ({ browser, baseURL }, info) => {
   const slot = `${futureDay(info.project.name === "mobile" ? 4 : 2)}T11:30`;
-  const staff = await browser.newContext({ baseURL });
+  const staff = await browser.newContext({ baseURL, extraHTTPHeaders: clinicHeaders() });
   const admin = await staff.newPage();
   const patients = await Promise.all([0, 1].map(() => browser.newContext({ baseURL, viewport: info.project.use.viewport })));
   const secrets: string[] = [];
@@ -167,7 +169,7 @@ test("deux patients réservent simultanément : une seule confirmation", async (
     await expect(pages[winner].getByRole("heading", { name: "Cita confirmada", exact: true })).toBeVisible();
     const secret = await pages[winner].getByLabel("Tu código privado", { exact: true }).inputValue();
     secrets.push(secret);
-    await expect(pages[loser].getByRole("alert")).toContainText("No se pudo apartar la cita");
+    await expect(pages[loser].getByRole("dialog").getByRole("alert")).toContainText("No se pudo apartar la cita");
     const agenda = await (await staff.request.get("/api/agenda?staff=1")).json();
     expect(agenda.appointments.filter((a: { slot: string; status: string }) => a.slot === slot && a.status === "confirmed")).toHaveLength(1);
     expect(agenda.slots).not.toContain(slot);
@@ -190,9 +192,36 @@ test("deux patients réservent simultanément : une seule confirmation", async (
   }
 });
 
+test("deux confirmations du cabinet ne peuvent occuper le même créneau", async ({ browser, context, baseURL }, info) => {
+  const slot = `${futureDay(info.project.name === "mobile" ? 7 : 6)}T14:00`;
+  const staff = await browser.newContext({ baseURL, extraHTTPHeaders: clinicHeaders() });
+  const secrets = [key(), key()];
+  try {
+    expect((await post(staff, { action: "open", slot })).status()).toBe(200);
+    const refs = await Promise.all(secrets.map(async (secret, index) => {
+      const response = await post(context, {
+        action: "book", key: secret, service, day: slot.slice(0, 10),
+        period: "Sin preferencia", name: `Paciente ficticio confirmacion ${index}`,
+        phone: `555000040${index}`, consent: true,
+      });
+      expect(response.status()).toBe(201);
+      return (await response.json()).appointment.ref;
+    }));
+    const results = await Promise.all(refs.map((ref) => post(staff, { action: "confirm", slot, ref })));
+    expect(results.map((response) => response.status()).sort()).toEqual([200, 409]);
+    const agenda = await (await staff.request.get("/api/agenda?staff=1")).json();
+    expect(agenda.appointments.filter((a: { slot: string; status: string }) => a.slot === slot && a.status === "confirmed")).toHaveLength(1);
+  } finally {
+    for (const secret of secrets) await post(context, { action: "cancel", key: secret });
+    await post(staff, { action: "close", slot });
+    await staff.close();
+  }
+});
+
 test("code privé incorrect et accès anonyme au cabinet refusés", async ({ page, context }, info) => {
-  await page.goto("/consultorio");
-  await expect(page.getByRole("link", { name: "Iniciar sesión", exact: true })).toBeVisible();
+  const clinic = await page.goto("/consultorio");
+  expect(clinic?.status()).toBe(401);
+  await expect(page.locator("body")).toContainText("Acceso exclusivo del consultorio.");
   await expect(page.getByRole("button", { name: "Publicar horario", exact: true })).toHaveCount(0);
   expect((await context.request.get("/api/agenda?staff=1")).status()).toBe(403);
   const slot = `${futureDay(5)}T12:00`;
@@ -204,10 +233,10 @@ test("code privé incorrect et accès anonyme au cabinet refusés", async ({ pag
   } });
   expect(forged.status()).toBe(403);
   await page.goto(`/#cita=${"0".repeat(32)}`);
-  await expect(page.getByRole("alert")).toHaveText("No encontramos una cita con ese código.");
+  await expect(page.getByRole("dialog").getByRole("alert")).toHaveText("No encontramos una cita con ese código.");
   await page.getByLabel("Código de consulta", { exact: true }).fill("invalido");
   await page.getByRole("dialog").getByRole("button", { name: "Consultar mi cita", exact: true }).click();
-  await expect(page.getByRole("alert")).toHaveText("El código de consulta no es válido.");
+  await expect(page.getByRole("dialog").getByRole("alert")).toHaveText("El código de consulta no es válido.");
   await noOverflow(page);
   await page.screenshot({ path: `outputs/invalid-code-${info.project.name}.png` });
 });

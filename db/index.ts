@@ -1,13 +1,18 @@
-import { env } from "cloudflare:workers";
-import { drizzle } from "drizzle-orm/d1";
-import * as schema from "./schema";
+import "server-only";
+import { neon } from "@neondatabase/serverless";
 
-export function getDb() {
-  if (!env.DB) {
-    throw new Error(
-      "Cloudflare D1 binding `DB` is unavailable. Set the `d1` field in .openai/hosting.json to `DB` or let your control plane inject the real binding values before using the database."
-    );
-  }
+export function databaseSchema() {
+  const schema = process.env.DATABASE_SCHEMA || "public";
+  if (!/^[a-z][a-z0-9_]{0,62}$/.test(schema)) throw new Error("Invalid database schema");
+  return schema;
+}
 
-  return drizzle(env.DB, { schema });
+export async function query<T = Record<string, unknown>>(
+  statement: string,
+  params: unknown[] = [],
+): Promise<T[]> {
+  if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is not configured");
+  const schema = databaseSchema();
+  const qualified = statement.replace(/\b(appointments|slots)\b/g, (_, table: string) => `"${schema}"."${table}"`);
+  return await neon(process.env.DATABASE_URL).query(qualified, params) as T[];
 }

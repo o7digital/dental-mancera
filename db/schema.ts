@@ -1,7 +1,7 @@
-import { sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-export const slots = sqliteTable("slots", { slot: text("slot").primaryKey() });
-export const appointments = sqliteTable(
+export const slots = pgTable("slots", { slot: text("slot").primaryKey() });
+export const appointments = pgTable(
   "appointments",
   {
     ref: text("ref").primaryKey(),
