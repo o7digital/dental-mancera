@@ -1,0 +1,2 @@
+# Identité de démonstration, uniquement pour npm run dev sur localhost.
+CLINIC_ADMIN_EMAIL=seedy@sites.test

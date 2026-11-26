@@ -1,0 +1,29 @@
+{
+  "id": "/",
+  "name": "Dental Mancera · Citas",
+  "short_name": "Dental Mancera",
+  "lang": "es-MX",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#145a47",
+  "background_color": "#f1f7f2",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    { "name": "Agendar cita", "url": "/#agendar" },
+    { "name": "Consultar mi cita", "url": "/#mi-cita" }
+  ]
+}
