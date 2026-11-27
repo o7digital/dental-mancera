@@ -1824,6 +1824,9 @@
   .dm-site .dm-footer {
     padding-bottom: 20px;
   }
+  .dm-site .dm-budget-note p {
+    flex: 1 1 calc(100% - 45px);
+  }
   .dm-site .dm-legal {
     padding-bottom: calc(110px + env(safe-area-inset-bottom));
   }
