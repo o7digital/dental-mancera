@@ -4,7 +4,9 @@ Site en espagnol de la Dre Nelly Mancera : 29 soins, demandes de rendez-vous,
 suivi par code privé, annulation et agenda du cabinet.
 
 La branche `main` utilise **Next.js 16**, **Node 24** et **PostgreSQL Neon** sur
-Vercel. Le design, les visuels et les textes du ZIP sont conservés. L'ancienne
+Vercel. L'interface reprend le nouveau design fourni : photo en arche, cartes
+de soins, présentation, première visite, FAQ et actions mobiles. La réservation
+en trois étapes utilise l'API réelle, le suivi privé et l'annulation. L'ancienne
 livraison Vinext/Cloudflare reste dans la branche `codex/import-and-verify`.
 
 ## Développement
@@ -56,6 +58,11 @@ Le serveur local doit utiliser `dental_dev` et le mot de passe fictif ci-dessus.
 `E2E_CLINIC_PASSWORD` permet de changer la valeur utilisée par les tests.
 Les tests annulent leurs rendez-vous et retirent leurs créneaux ; les captures
 et les résultats restent dans `outputs/`, ignoré par Git.
+Le rendu est aussi contrôlé à 1024, 768 et 360 pixels, avec vérification des
+photos, des polices, du menu, de la FAQ et des filtres. Le formulaire est testé
+avec retour aux étapes précédentes, date et téléphone invalides et échec réseau.
+Les styles du nouvel accueil sont isolés dans `app/ui/home.css` pour préserver
+ceux du cabinet.
 
 ## Cabinet
 

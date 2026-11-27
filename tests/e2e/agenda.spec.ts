@@ -75,29 +75,31 @@ test("catalogue, demande, confirmation du cabinet, suivi privé et annulation", 
   try {
     await page.goto("/");
     await expect(page.locator("html")).toHaveAttribute("lang", "es-MX");
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("Tu sonrisa");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("Una sonrisa");
     await noOverflow(page);
     await page.screenshot({ path: `outputs/home-${info.project.name}.png`, fullPage: true });
     if (info.project.name === "mobile") {
       await page.getByRole("button", { name: "Abrir menú", exact: true }).click();
-      await expect(page.getByRole("navigation", { name: "Navegación móvil" })).toBeVisible();
-      await page.getByRole("navigation", { name: "Navegación móvil" }).getByRole("link", { name: "Servicios", exact: true }).click();
-      await expect(page.getByRole("navigation", { name: "Navegación móvil" })).toHaveCount(0);
+      await expect(page.getByRole("navigation", { name: "Navegación principal" })).toBeVisible();
+      await page.getByRole("navigation", { name: "Navegación principal" }).getByRole("link", { name: "Nuestros cuidados", exact: true }).click();
+      await expect(page.locator("#mobile-menu")).toBeHidden();
     }
-    await expect(page.getByRole("link", { name: "WhatsApp", exact: true }).first()).toHaveAttribute("href", "https://wa.me/525535844156");
+    await expect(page.getByRole("link", { name: "Hablemos", exact: true })).toHaveAttribute("href", "https://wa.me/525535844156");
     await expect(page.getByRole("link", { name: "Cómo llegar", exact: true })).toHaveAttribute("href", /maps\.app\.goo\.gl\//);
-    await page.getByRole("button", { name: "Ver los 29 servicios", exact: true }).click();
+    await page.getByRole("button", { name: "Ver todos los servicios", exact: true }).click();
     await expect(page.locator("dialog .service-row")).toHaveCount(29);
     await page.getByRole("textbox", { name: "Buscar un servicio", exact: true }).fill("limpieza");
     await expect(page.locator("dialog .service-row")).toHaveCount(1);
     await page.getByRole("button", { name: `Agendar ${service}`, exact: true }).click();
     await expect(page.getByRole("combobox", { name: "Servicio", exact: true })).toHaveValue(service);
     await expect(page.getByRole("status")).toHaveCount(0);
+    await page.getByRole("button", { name: "Continuar", exact: true }).click();
     if (await page.getByRole("button", { name: "Proponer otra fecha", exact: true }).count()) {
       await page.getByRole("button", { name: "Proponer otra fecha", exact: true }).click();
     }
     await page.getByLabel("Fecha preferida", { exact: true }).fill(slot.slice(0, 10));
     await page.getByRole("combobox", { name: "Horario preferido", exact: true }).selectOption("Por la mañana");
+    await page.getByRole("button", { name: "Continuar", exact: true }).click();
     await patientDetails(page, name, "5550000101");
     await noOverflow(page);
     await page.screenshot({ path: `outputs/booking-${info.project.name}.png` });
@@ -156,7 +158,9 @@ test("deux patients réservent simultanément : une seule confirmation", async (
     const pages = await Promise.all(patients.map((context) => context.newPage()));
     await Promise.all(pages.map(async (page, index) => {
       await page.goto("/#agendar");
+      await page.getByRole("button", { name: "Continuar", exact: true }).click();
       await page.getByRole("combobox", { name: "Horario disponible", exact: true }).selectOption(slot);
+      await page.getByRole("button", { name: "Continuar", exact: true }).click();
       await patientDetails(page, `Paciente ficticio concurrencia ${info.project.name} ${index}`, `555000020${index}`);
     }));
     const responses = pages.map((page) => page.waitForResponse((response) => response.url().endsWith("/api/agenda") && response.request().method() === "POST"));

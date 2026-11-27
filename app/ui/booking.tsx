@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   CalendarCheck,
   CalendarDays,
@@ -14,6 +14,8 @@ import {
   today,
   lastDay,
   formatDay,
+  validDay,
+  validSlot,
   whatsapp,
   statusText,
   type Appointment,
@@ -166,6 +168,7 @@ export default function Booking({
   initialKey?: string;
 }) {
   const [entry, setEntry] = useState<RecordView | null>(null),
+    [step, setStep] = useState(0),
     [slots, setSlots] = useState<string[]>([]),
     [loading, setLoading] = useState(!lookup),
     [offline, setOffline] = useState(false),
@@ -180,6 +183,10 @@ export default function Booking({
     [secret, setSecret] = useState(""),
     [err, setErr] = useState(""),
     [busy, setBusy] = useState(false);
+  const stepHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!lookup && !entry) stepHeading.current?.focus();
+  }, [step, lookup, entry]);
   useEffect(() => {
     let live = true;
     if (lookup) {
@@ -227,7 +234,22 @@ export default function Booking({
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy) return;
-    const input = new FormData(e.currentTarget);
+    if (!lookup && step < 2) {
+      setErr("");
+      setStep(step + 1);
+      return;
+    }
+    if (!lookup) {
+      if (kind === "preferred" ? !validDay(day) : !validSlot(slot)) {
+        setErr("Selecciona una fecha y un horario válidos.");
+        setStep(1);
+        return;
+      }
+      if (!name.trim() || !/^\d{10,15}$/.test(phone.replace(/[^0-9]/g, ""))) {
+        setErr("Revisa tu nombre y escribe un teléfono de 10 a 15 dígitos.");
+        return;
+      }
+    }
     setBusy(true);
     setErr("");
     try {
@@ -237,7 +259,7 @@ export default function Booking({
             action: "book",
             key: secret,
             slot: kind === "exact" ? slot : "",
-            day: input.get("requested-day") || day,
+            day,
             period,
             service: selected,
             name,
@@ -258,6 +280,7 @@ export default function Booking({
           if (!r.slots.includes(slot)) {
             setSlot(r.slots[0] || "");
             if (!r.slots.length) setKind("preferred");
+            if (kind === "exact") setStep(1);
           }
         } catch {
           setOffline(true);
@@ -313,124 +336,184 @@ export default function Booking({
     );
   return (
     <form className="modal-body form" onSubmit={submit}>
-      <p className="intro">
-        Elige el motivo de tu visita y el horario que te convenga.
-      </p>
-      <label className="field">
-        Servicio
-        <select value={selected} onChange={(e) => setSelected(e.target.value)}>
-          {categories.map((g) => (
-            <optgroup key={g.id} label={g.title}>
-              {g.items.map(([s]) => (
-                <option key={s}>{s}</option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
-      </label>
-      {loading ? (
-        <p role="status">Consultando la agenda…</p>
-      ) : (
+      <ol className="booking-steps" aria-label="Pasos de tu cita">
+        {["Motivo", "Tu momento", "Tus datos"].map((label, index) => (
+          <li key={label} aria-current={step === index ? "step" : undefined}>
+            {label}
+          </li>
+        ))}
+      </ol>
+      <h3 ref={stepHeading} tabIndex={-1} className="booking-step-heading">
+        {
+          [
+            "¿Cómo podemos ayudarte?",
+            "¿Qué día te viene bien?",
+            "¿Cómo te contactamos?",
+          ][step]
+        }
+      </h3>
+      {step === 0 && (
         <>
-          {!!slots.length && (
-            <div className="segmented">
-              <button
-                type="button"
-                aria-pressed={kind === "exact"}
-                onClick={() => setKind("exact")}
-              >
-                Horarios disponibles
-              </button>
-              <button
-                type="button"
-                aria-pressed={kind === "preferred"}
-                onClick={() => setKind("preferred")}
-              >
-                Proponer otra fecha
-              </button>
-            </div>
-          )}
-          {kind === "exact" && slots.length ? (
-            <label className="field">
-              Horario disponible
-              <select value={slot} onChange={(e) => setSlot(e.target.value)}>
-                {slots.map((s) => (
-                  <option key={s} value={s}>
-                    {formatDay(s.slice(0, 10))} · {s.slice(11)}
-                  </option>
-                ))}
-              </select>
-            </label>
+          <p className="intro">
+            Si no sabes qué elegir, una primera consulta es un buen comienzo.
+          </p>
+          <label className="field">
+            Servicio
+            <select
+              value={selected}
+              onChange={(e) => setSelected(e.target.value)}
+            >
+              {categories.map((g) => (
+                <optgroup key={g.id} label={g.title}>
+                  {g.items.map(([s]) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </label>
+        </>
+      )}
+      {step === 1 && (
+        <>
+          {loading ? (
+            <p role="status">Consultando la agenda…</p>
           ) : (
             <>
-              <div className="notice">
-                Propón una fecha. Tu solicitud quedará pendiente hasta que el
-                consultorio confirme el horario.
-              </div>
-              <div className="form-grid">
-                <label className="field">
-                  Fecha preferida
-                  <input
-                    name="requested-day"
-                    required
-                    type="date"
-                    min={today()}
-                    max={lastDay()}
-                    value={day}
-                    onChange={(e) => setDay(e.target.value)}
-                  />
-                </label>
-                <label className="field">
-                  Horario preferido
-                  <select
-                    value={period}
-                    onChange={(e) => setPeriod(e.target.value)}
+              {!!slots.length && (
+                <div className="segmented">
+                  <button
+                    type="button"
+                    aria-pressed={kind === "exact"}
+                    onClick={() => setKind("exact")}
                   >
-                    {periods.map((p) => (
-                      <option key={p}>{p}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
+                    Horarios disponibles
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={kind === "preferred"}
+                    onClick={() => setKind("preferred")}
+                  >
+                    Proponer otra fecha
+                  </button>
+                </div>
+              )}
+              {kind === "exact" && slots.length ? (
+                <>
+                  <p className="notice">
+                    Este horario se reserva al completar tus datos. Verás la
+                    confirmación si sigue disponible.
+                  </p>
+                  <label className="field">
+                    Horario disponible
+                    <select
+                      value={slot}
+                      onChange={(e) => setSlot(e.target.value)}
+                    >
+                      {slots.map((s) => (
+                        <option key={s} value={s}>
+                          {formatDay(s.slice(0, 10))} · {s.slice(11)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              ) : (
+                <>
+                  <div className="notice">
+                    Propón una fecha. Tu solicitud quedará pendiente hasta que
+                    el consultorio confirme el horario.
+                  </div>
+                  <div className="form-grid">
+                    <label className="field">
+                      Fecha preferida
+                      <input
+                        name="requested-day"
+                        required
+                        type="date"
+                        min={today()}
+                        max={lastDay()}
+                        value={day}
+                        onChange={(e) => setDay(e.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      Horario preferido
+                      <select
+                        value={period}
+                        onChange={(e) => setPeriod(e.target.value)}
+                      >
+                        {periods.map((p) => (
+                          <option key={p}>{p}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                </>
+              )}
             </>
           )}
         </>
       )}
-      <div className="form-grid">
-        <label className="field">
-          Nombre del paciente
-          <input
-            autoComplete="name"
-            required
-            maxLength={90}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </label>
-        <label className="field">
-          Teléfono de contacto
-          <input
-            type="tel"
-            inputMode="tel"
-            autoComplete="tel"
-            placeholder="10 dígitos"
-            required
-            maxLength={22}
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-          />
-        </label>
-      </div>
-      <label className="consent">
-        <input
-          required
-          type="checkbox"
-          checked={ok}
-          onChange={(e) => setOk(e.target.checked)}
-        />
-        Acepto que Dental Mancera utilice estos datos para gestionar mi cita y
-        contactarme.
-      </label>
+      {step === 2 && (
+        <>
+          <div className="booking-review">
+            <strong>{selected}</strong>
+            <span>
+              {kind === "exact"
+                ? `${formatDay(slot.slice(0, 10))} · ${slot.slice(11)}`
+                : `${formatDay(day)} · ${period}`}
+            </span>
+            <span>
+              {kind === "exact"
+                ? "Horario disponible · se confirma al reservar"
+                : "Preferencia · pendiente de confirmación del consultorio"}
+            </span>
+            <button
+              className="text-btn"
+              type="button"
+              onClick={() => setStep(0)}
+            >
+              Cambiar servicio
+            </button>
+          </div>
+          <div className="form-grid">
+            <label className="field">
+              Nombre del paciente
+              <input
+                autoComplete="name"
+                required
+                maxLength={90}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+            <label className="field">
+              Teléfono de contacto
+              <input
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                placeholder="10 dígitos"
+                required
+                maxLength={22}
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+              />
+            </label>
+          </div>
+          <label className="consent">
+            <input
+              required
+              type="checkbox"
+              checked={ok}
+              onChange={(e) => setOk(e.target.checked)}
+            />
+            Acepto que Dental Mancera utilice estos datos para gestionar mi cita
+            y contactarme.
+          </label>
+        </>
+      )}
       {err && (
         <p role="alert" className="error">
           {err}
@@ -446,14 +529,31 @@ export default function Booking({
           .
         </p>
       )}
-      <button className="btn primary submit" disabled={busy || loading}>
-        <CalendarDays />
-        {busy
-          ? "Guardando…"
-          : kind === "exact"
-            ? "Reservar este horario"
-            : "Enviar solicitud de cita"}
-      </button>
+      <div className="booking-controls">
+        {step > 0 && (
+          <button
+            className="text-btn"
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setErr("");
+              setStep(step - 1);
+            }}
+          >
+            Volver
+          </button>
+        )}
+        <button className="btn primary submit" disabled={busy || loading}>
+          <CalendarDays />
+          {busy
+            ? "Guardando…"
+            : step < 2
+              ? "Continuar"
+              : kind === "exact"
+                ? "Reservar este horario"
+                : "Enviar solicitud de cita"}
+        </button>
+      </div>
     </form>
   );
 }

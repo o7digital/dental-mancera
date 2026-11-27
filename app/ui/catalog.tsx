@@ -17,7 +17,12 @@ export default function Catalog({
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "");
   const groups = categories
-    .filter((c) => !group || group === c.id)
+    .filter(
+      (c) =>
+        !group ||
+        group === c.id ||
+        (group === "armonia" && ["estetica", "ortodoncia"].includes(c.id)),
+    )
     .map((c) => ({
       ...c,
       items: c.items.filter((i) =>
@@ -40,6 +45,12 @@ export default function Catalog({
       <div className="chips">
         <button aria-pressed={!group} onClick={() => setGroup("")}>
           Todos
+        </button>
+        <button
+          aria-pressed={group === "armonia"}
+          onClick={() => setGroup("armonia")}
+        >
+          Estética y armonía
         </button>
         {categories.map((c) => (
           <button
